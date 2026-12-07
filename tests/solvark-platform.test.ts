@@ -9,7 +9,7 @@ process.env.SOLVARK_DB_PATH = path.join(tmpDir, 'test.db');
 process.env.SOLVARK_UPLOADS_DIR = path.join(tmpDir, 'uploads');
 process.env.SOLVARK_SESSION_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
-import { resetDbForTests } from '../src/lib/db/connection';
+import { resetDbForTests, resolveDbPath } from '../src/lib/db/connection';
 import { ensureSeeded } from '../src/lib/db/seed';
 import {
   createCategory,
@@ -31,7 +31,7 @@ import {
 } from '../src/lib/db/repositories';
 import { hashPassword, signPayload, verifyPassword, verifySignedPayload } from '../src/lib/auth/crypto';
 import { checkRateLimit, resetRateLimitsForTests } from '../src/lib/auth/rate-limit';
-import { validateAndSaveMediaBuffer } from '../src/lib/media/storage';
+import { readSafeMediaFile, resolveUploadsDir, validateAndSaveMediaBuffer } from '../src/lib/media/storage';
 import { inquirySchema, projectWriteSchema } from '../src/lib/validation/schemas';
 import type { SafeUser } from '../src/lib/db/types';
 
@@ -249,5 +249,26 @@ describe('SOLVARK Security, CMS & Client Permission Platform', () => {
     resetRateLimitsForTests();
     for (let i = 0; i < 3; i++) assert.equal(checkRateLimit('test:ip', 3, 60_000).allowed, true);
     assert.equal(checkRateLimit('test:ip', 3, 60_000).allowed, false);
+  });
+
+  it('resolves serverless temp storage and reads bundled seed media safely', () => {
+    const prevVercel = process.env.VERCEL;
+    const prevDb = process.env.SOLVARK_DB_PATH;
+    const prevUploads = process.env.SOLVARK_UPLOADS_DIR;
+    try {
+      process.env.VERCEL = '1';
+      delete process.env.SOLVARK_DB_PATH;
+      delete process.env.SOLVARK_UPLOADS_DIR;
+      assert.equal(resolveDbPath(), path.join(os.tmpdir(), 'solvark.db'));
+      assert.equal(resolveUploadsDir(), path.join(os.tmpdir(), 'solvark-uploads'));
+
+      const bundled = readSafeMediaFile('/nonexistent/seed-finledger-1.png');
+      assert.ok(bundled && bundled.length > 1000, 'bundled seed image should load from read-only data/uploads fallback');
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prevVercel;
+      if (prevDb !== undefined) process.env.SOLVARK_DB_PATH = prevDb;
+      if (prevUploads !== undefined) process.env.SOLVARK_UPLOADS_DIR = prevUploads;
+    }
   });
 });

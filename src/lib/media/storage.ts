@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -43,13 +44,19 @@ const ALLOWED_SIGNATURES: Record<
   },
 };
 
+export function resolveBundledSeedUploadsDir(): string {
+  return path.resolve(/*turbopackIgnore: true*/ process.cwd(), 'data', 'uploads');
+}
+
 export function resolveUploadsDir(): string {
   const configured = process.env.SOLVARK_UPLOADS_DIR;
   const dir = configured
     ? path.isAbsolute(configured)
       ? configured
       : path.resolve(/*turbopackIgnore: true*/ process.cwd(), configured)
-    : path.resolve(/*turbopackIgnore: true*/ process.cwd(), 'data', 'uploads');
+    : process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION
+      ? path.join(os.tmpdir(), 'solvark-uploads')
+      : path.resolve(/*turbopackIgnore: true*/ process.cwd(), 'data', 'uploads');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -86,11 +93,16 @@ export function validateAndSaveMediaBuffer(
 }
 
 export function readSafeMediaFile(storagePath: string): Buffer | null {
-  const uploadsDir = resolveUploadsDir();
-  const resolved = path.resolve(uploadsDir, path.basename(storagePath));
-  if (!resolved.startsWith(uploadsDir + path.sep) && path.dirname(resolved) !== uploadsDir) {
-    return null;
+  const name = path.basename(storagePath);
+  const dirs = [resolveUploadsDir(), resolveBundledSeedUploadsDir()];
+  for (const dir of dirs) {
+    const resolved = path.resolve(dir, name);
+    if (!resolved.startsWith(dir + path.sep) && path.dirname(resolved) !== dir) {
+      continue;
+    }
+    if (fs.existsSync(resolved)) {
+      return fs.readFileSync(resolved);
+    }
   }
-  if (!fs.existsSync(resolved)) return null;
-  return fs.readFileSync(resolved);
+  return null;
 }

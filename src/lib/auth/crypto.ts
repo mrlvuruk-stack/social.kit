@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const SCRYPT_KEYLEN = 64;
@@ -45,19 +46,28 @@ export function getSessionSecret(): string {
   }
   if (cachedSecret) return cachedSecret;
 
-  const secretPath = path.resolve(process.cwd(), 'data', '.session-secret');
-  fs.mkdirSync(path.dirname(secretPath), { recursive: true });
-  if (fs.existsSync(secretPath)) {
-    const existing = fs.readFileSync(secretPath, 'utf8').trim();
-    if (existing.length >= 32) {
-      cachedSecret = existing;
-      return cachedSecret;
+  const secretDir =
+    process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION
+      ? os.tmpdir()
+      : path.resolve(/*turbopackIgnore: true*/ process.cwd(), 'data');
+  const secretPath = path.join(secretDir, '.session-secret');
+  try {
+    fs.mkdirSync(path.dirname(secretPath), { recursive: true });
+    if (fs.existsSync(secretPath)) {
+      const existing = fs.readFileSync(secretPath, 'utf8').trim();
+      if (existing.length >= 32) {
+        cachedSecret = existing;
+        return cachedSecret;
+      }
     }
+    const created = crypto.randomBytes(48).toString('hex');
+    fs.writeFileSync(secretPath, created, { mode: 0o600 });
+    cachedSecret = created;
+    return created;
+  } catch {
+    cachedSecret = crypto.randomBytes(48).toString('hex');
+    return cachedSecret;
   }
-  const created = crypto.randomBytes(48).toString('hex');
-  fs.writeFileSync(secretPath, created, { mode: 0o600 });
-  cachedSecret = created;
-  return created;
 }
 
 export function signPayload(payloadObj: unknown): string {

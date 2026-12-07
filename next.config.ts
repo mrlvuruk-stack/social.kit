@@ -6,6 +6,9 @@ const nextConfig: NextConfig = {
     root: path.resolve(__dirname),
   },
   serverExternalPackages: ['node:sqlite'],
+  outputFileTracingIncludes: {
+    '/**': ['./data/uploads/**/*'],
+  },
   images: {
     unoptimized: true,
   },

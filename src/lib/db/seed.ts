@@ -3,7 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getDb } from './connection';
 import { hashPassword, sha256 } from '@/lib/auth/crypto';
-import { resolveUploadsDir } from '@/lib/media/storage';
+import { resolveBundledSeedUploadsDir, resolveUploadsDir } from '@/lib/media/storage';
+
+function deterministicUuid(key: string): string {
+  const bytes = crypto.createHash('sha256').update('solvark-seed:' + key).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 
 // 1x1 transparent PNG fallback for isolated test environments where pre-rendered PNGs aren't copied
 const TINY_PNG = Buffer.from(
@@ -18,10 +26,14 @@ function registerAsset(
   uploadedBy: string
 ): string {
   const db = getDb();
-  const uploadsDir = resolveUploadsDir();
-  const filePath = path.join(uploadsDir, filename);
-  if (!fs.existsSync(filePath)) {
-    fs.writeFileSync(filePath, TINY_PNG);
+  const bundledPath = path.join(resolveBundledSeedUploadsDir(), filename);
+  let filePath = bundledPath;
+  if (!fs.existsSync(bundledPath)) {
+    const uploadsDir = resolveUploadsDir();
+    filePath = path.join(uploadsDir, filename);
+    if (!fs.existsSync(filePath)) {
+      fs.writeFileSync(filePath, TINY_PNG);
+    }
   }
   const stat = fs.statSync(filePath);
   const existing = db.prepare('SELECT id FROM media_assets WHERE filename = ?').get(filename) as
@@ -29,7 +41,7 @@ function registerAsset(
     | undefined;
   if (existing) return existing.id;
 
-  const id = crypto.randomUUID();
+  const id = deterministicUuid('media:' + filename);
   db.prepare(
     `INSERT INTO media_assets (id, filename, original_name, mime_type, size_bytes, storage_path, alt_text, is_restricted, uploaded_by)
      VALUES (?, ?, ?, 'image/png', ?, ?, ?, ?, ?)`
@@ -44,8 +56,8 @@ export function ensureSeeded(): void {
 
   const adminEmail = (process.env.SOLVARK_ADMIN_EMAIL || 'admin@solvark.studio').toLowerCase();
   const adminPassword = process.env.SOLVARK_ADMIN_PASSWORD || 'Solvark!Admin#2026';
-  const adminId = crypto.randomUUID();
-  const clientId = crypto.randomUUID();
+  const adminId = deterministicUuid('user:' + adminEmail);
+  const clientId = deterministicUuid('user:client@meridian.example');
 
   db.exec('BEGIN');
   try {
@@ -60,12 +72,12 @@ export function ensureSeeded(): void {
     ).run(clientId, 'client@meridian.example', 'Meridian Stakeholder', hashPassword('Meridian!Client#2026'));
 
     const categories = [
-      { id: crypto.randomUUID(), name: 'Web Platforms', slug: 'web-platforms', description: 'High-throughput SaaS consoles, operational portals, and distributed web infrastructure.', sort_order: 1 },
-      { id: crypto.randomUUID(), name: 'Product Engineering', slug: 'product-engineering', description: 'Full-stack operational applications, mobile companions, and telemetry pipelines.', sort_order: 2 },
-      { id: crypto.randomUUID(), name: 'Digital Commerce', slug: 'digital-commerce', description: 'Composable storefronts, regional checkout routing, and inventory architecture.', sort_order: 3 },
-      { id: crypto.randomUUID(), name: 'Brand Systems', slug: 'brand-systems', description: 'Design systems, typographic architecture, and digital monographs.', sort_order: 4 },
-      { id: crypto.randomUUID(), name: 'Enterprise Security', slug: 'enterprise-security', description: 'Zero-trust deal rooms, compliance workflows, and permission-scoped workspaces.', sort_order: 5 },
-      { id: crypto.randomUUID(), name: 'AI & Automation', slug: 'ai-automation', description: 'Human-in-the-loop agent orchestration and deterministic workflow tooling.', sort_order: 6 },
+      { id: deterministicUuid('cat:web-platforms'), name: 'Web Platforms', slug: 'web-platforms', description: 'High-throughput SaaS consoles, operational portals, and distributed web infrastructure.', sort_order: 1 },
+      { id: deterministicUuid('cat:product-engineering'), name: 'Product Engineering', slug: 'product-engineering', description: 'Full-stack operational applications, mobile companions, and telemetry pipelines.', sort_order: 2 },
+      { id: deterministicUuid('cat:digital-commerce'), name: 'Digital Commerce', slug: 'digital-commerce', description: 'Composable storefronts, regional checkout routing, and inventory architecture.', sort_order: 3 },
+      { id: deterministicUuid('cat:brand-systems'), name: 'Brand Systems', slug: 'brand-systems', description: 'Design systems, typographic architecture, and digital monographs.', sort_order: 4 },
+      { id: deterministicUuid('cat:enterprise-security'), name: 'Enterprise Security', slug: 'enterprise-security', description: 'Zero-trust deal rooms, compliance workflows, and permission-scoped workspaces.', sort_order: 5 },
+      { id: deterministicUuid('cat:ai-automation'), name: 'AI & Automation', slug: 'ai-automation', description: 'Human-in-the-loop agent orchestration and deterministic workflow tooling.', sort_order: 6 },
     ];
 
     const catBySlug = new Map<string, string>();
@@ -294,7 +306,7 @@ export function ensureSeeded(): void {
     let meridianProjectId = '';
 
     for (const p of seedProjects) {
-      const pid = crypto.randomUUID();
+      const pid = deterministicUuid('project:' + p.slug);
       if (p.slug === 'meridian-deal-room') meridianProjectId = pid;
       const isRestricted = p.visibility === 'CLIENT_RESTRICTED' || p.status !== 'PUBLISHED';
       const assetIds = p.files.map((f) => registerAsset(f.file, f.alt, isRestricted, adminId));
@@ -331,7 +343,7 @@ export function ensureSeeded(): void {
 
       p.files.forEach((f, idx) => {
         insertProjMedia.run(
-          crypto.randomUUID(),
+          deterministicUuid('pm:' + p.slug + ':' + idx),
           pid,
           assetIds[idx],
           f.caption,
@@ -347,13 +359,13 @@ export function ensureSeeded(): void {
       db.prepare(
         `INSERT INTO client_project_permissions (id, project_id, user_id, access_label, can_download, granted_by)
          VALUES (?, ?, ?, 'Meridian Capital Stakeholder Account', 1, ?)`
-      ).run(crypto.randomUUID(), meridianProjectId, clientId, adminId);
+      ).run(deterministicUuid('perm:meridian:client'), meridianProjectId, clientId, adminId);
 
       db.prepare(
         `INSERT INTO client_project_permissions (id, project_id, user_id, access_label, token_hash, passcode_hash, can_download, granted_by)
          VALUES (?, ?, NULL, 'Meridian NDA Demo Invite (Passcode: 2026)', ?, ?, 0, ?)`
       ).run(
-        crypto.randomUUID(),
+        deterministicUuid('perm:meridian:invite'),
         meridianProjectId,
         sha256('meridian-preview-2026'),
         hashPassword('2026'),
