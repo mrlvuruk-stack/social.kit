@@ -1,0 +1,12 @@
+node_modules/
+.next/
+out/
+.env
+.env.local
+data/solvark.db*
+data/.session-secret
+data/uploads/*
+!data/uploads/.gitkeep
+!data/uploads/seed-*.png
+next-env.d.ts
+*.tsbuildinfo
